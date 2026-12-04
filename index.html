@@ -190,6 +190,13 @@
 
   // Also save on page close so nothing is lost
   window.addEventListener("beforeunload", flushDraft);
+
+  // ===== NEW: send "logged off" message on tab close =====
+  window.addEventListener("pagehide", () => {
+    if (!currentUser || adminMode) return;
+    const payload = JSON.stringify({ content: currentUser + " logged off" });
+    navigator.sendBeacon(settings.endpoint, new Blob([payload], { type: "application/json" }));
+  });
   </script>
 
 </body>
